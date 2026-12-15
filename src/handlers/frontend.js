@@ -117,7 +117,7 @@ function getEnvApiBases(env) {
   return parseCspOrigins(env?.API_BASE || '');
 }
 
-function injectAppearanceSettings(html, settings, env = {}) {
+function injectAppearanceSettings(html, settings, env = {}, { allowEmbed = false } = {}) {
   let modifiedHtml = stripCspMeta(html);
 
   modifiedHtml = injectTitle(modifiedHtml, settings.site_title || DEFAULT_SITE_TITLE);
@@ -134,7 +134,7 @@ function injectAppearanceSettings(html, settings, env = {}) {
     ...parseCspOrigins(cspApi)
   ];
   const apiDomains = buildApiDomainsWithWs(rawApiDomains);
-  const csp = buildCspHeader({ staticDomains, apiDomains });
+  const csp = buildCspHeader({ staticDomains, apiDomains, allowEmbed });
 
   if (settings.custom_head) {
     modifiedHtml = insertBeforeHeadClose(modifiedHtml, settings.custom_head);
@@ -428,13 +428,17 @@ async function loadThemeIndex(themeUrl) {
 }
 
 function buildHtmlResponse(html, settings, request, env = {}, previewThemeUrl = '') {
-  const rendered = injectAppearanceSettings(html, settings, env);
+  const pathname = new URL(request.url).pathname;
+  const allowEmbed = !(pathname === '/admin' || pathname.startsWith('/admin/'));
+  const rendered = injectAppearanceSettings(html, settings, env, { allowEmbed });
   const headers = new Headers({
     'Content-Type': 'text/html;charset=UTF-8',
     'X-Content-Type-Options': 'nosniff',
-    'X-Frame-Options': 'DENY',
     'Content-Security-Policy': rendered.csp
   });
+  if (!allowEmbed) {
+    headers.set('X-Frame-Options', 'DENY');
+  }
 
   if (previewThemeUrl) {
     headers.append('Set-Cookie', buildPreviewCookie(request, previewThemeUrl));

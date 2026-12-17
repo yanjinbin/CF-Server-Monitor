@@ -412,15 +412,21 @@ async function serveThemeAsset(request, themeUrl) {
   });
 }
 
+const THEME_BRANCH_INDEX_CACHE_TTL_SECONDS = 60;
+
 async function loadThemeIndex(themeUrl) {
   const parsedTheme = parseThemeUrl(themeUrl);
   if (!parsedTheme) return null;
+
+  const indexCacheTtl = isCommitRef(parsedTheme.ref)
+    ? getThemeWorkerCacheTtl(parsedTheme)
+    : THEME_BRANCH_INDEX_CACHE_TTL_SECONDS;
 
   const response = await fetchWithCache(
     `${parsedTheme.rawBase}/index.html`,
     'text/html;charset=UTF-8',
     `${parsedTheme.cacheBase}/index.html`,
-    getThemeWorkerCacheTtl(parsedTheme)
+    indexCacheTtl
   );
 
   if (!response.ok) return null;

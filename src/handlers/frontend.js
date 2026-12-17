@@ -223,7 +223,10 @@ function parseThemeUrl(themeUrl) {
 
   return {
     themeUrl: normalized,
+    owner,
+    repo,
     ref,
+    themePathParts,
     rawBase: `https://raw.githubusercontent.com/${encodedThemePath}`,
     cacheBase: `https://cfsm-theme-cache.local/${encodedThemePath}`
   };
@@ -392,17 +395,26 @@ async function serveThemeAsset(request, themeUrl) {
     });
   }
 
+  const resolvedTheme = await resolveThemeTarget(parsedTheme);
   const contentType = getContentType(assetPath);
-  const response = await fetchWithCache(
-    `${parsedTheme.rawBase}/assets/${assetPath}`,
+  let response = await fetchWithCache(
+    `${resolvedTheme.rawBase}/assets/${assetPath}`,
     contentType,
-    `${parsedTheme.cacheBase}/assets/${assetPath}`,
-    getThemeWorkerCacheTtl(parsedTheme)
+    `${resolvedTheme.cacheBase}/assets/${assetPath}`,
+    getThemeWorkerCacheTtl(resolvedTheme)
   );
+  if (response.status === 404 && resolvedTheme.rawBase !== parsedTheme.rawBase) {
+    response = await fetchWithCache(
+      `${parsedTheme.rawBase}/assets/${assetPath}`,
+      contentType,
+      `${parsedTheme.cacheBase}/assets/${assetPath}`,
+      getThemeWorkerCacheTtl(parsedTheme)
+    );
+  }
   const headers = new Headers(response.headers);
   headers.set('X-CFSM-Theme-Asset', '1');
   if (response.ok) {
-    headers.set('Cache-Control', getThemeAssetBrowserCacheControl(parsedTheme));
+    headers.set('Cache-Control', getThemeAssetBrowserCacheControl(resolvedTheme));
   }
 
   return new Response(response.body, {
@@ -412,20 +424,91 @@ async function serveThemeAsset(request, themeUrl) {
   });
 }
 
+const THEME_BRANCH_REF_CACHE_TTL_MS = 60 * 1000;
 const THEME_BRANCH_INDEX_CACHE_TTL_SECONDS = 60;
+const branchRefCache = new Map();
+
+function buildThemePaths(owner, repo, ref, themePathParts) {
+  const encodedThemePath = [owner, repo, ref, ...themePathParts]
+    .map(part => encodeURIComponent(part))
+    .join('/');
+  return {
+    rawBase: `https://raw.githubusercontent.com/${encodedThemePath}`,
+    cacheBase: `https://cfsm-theme-cache.local/${encodedThemePath}`
+  };
+}
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+async function resolveThemeTarget(parsedTheme) {
+  if (!parsedTheme || isCommitRef(parsedTheme.ref)) {
+    return parsedTheme;
+  }
+
+  const cacheKey = `${parsedTheme.owner}/${parsedTheme.repo}#${parsedTheme.ref}`;
+  const now = Date.now();
+  const cached = branchRefCache.get(cacheKey);
+  if (cached && now < cached.expiresAt) {
+    if (!cached.sha) return parsedTheme;
+    return {
+      ...parsedTheme,
+      ref: cached.sha,
+      ...buildThemePaths(parsedTheme.owner, parsedTheme.repo, cached.sha, parsedTheme.themePathParts)
+    };
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    let text = '';
+    try {
+      const res = await fetch(
+        `https://github.com/${encodeURIComponent(parsedTheme.owner)}/${encodeURIComponent(parsedTheme.repo)}.git/info/refs?service=git-upload-pack`,
+        {
+          signal: controller.signal,
+          headers: { 'User-Agent': 'CFSM-Theme-Proxy' }
+        }
+      );
+      if (res.ok) {
+        text = await res.text();
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+
+    const refEscaped = escapeRegExp(parsedTheme.ref);
+    const match = text.match(new RegExp(`([0-9a-f]{40})\\s+refs/(?:heads|tags)/${refEscaped}(?:\\0|\\n|\\r|$)`, 'i'));
+    const sha = match ? match[1] : '';
+    branchRefCache.set(cacheKey, { sha, expiresAt: now + THEME_BRANCH_REF_CACHE_TTL_MS });
+    if (sha) {
+      return {
+        ...parsedTheme,
+        ref: sha,
+        ...buildThemePaths(parsedTheme.owner, parsedTheme.repo, sha, parsedTheme.themePathParts)
+      };
+    }
+  } catch (_) {
+    // Fall back to the unpinned branch ref when git info/refs is unavailable.
+  }
+
+  return parsedTheme;
+}
 
 async function loadThemeIndex(themeUrl) {
   const parsedTheme = parseThemeUrl(themeUrl);
   if (!parsedTheme) return null;
 
-  const indexCacheTtl = isCommitRef(parsedTheme.ref)
-    ? getThemeWorkerCacheTtl(parsedTheme)
+  const resolvedTheme = await resolveThemeTarget(parsedTheme);
+  const indexCacheTtl = isCommitRef(resolvedTheme.ref)
+    ? getThemeWorkerCacheTtl(resolvedTheme)
     : THEME_BRANCH_INDEX_CACHE_TTL_SECONDS;
 
   const response = await fetchWithCache(
-    `${parsedTheme.rawBase}/index.html`,
+    `${resolvedTheme.rawBase}/index.html`,
     'text/html;charset=UTF-8',
-    `${parsedTheme.cacheBase}/index.html`,
+    `${resolvedTheme.cacheBase}/index.html`,
     indexCacheTtl
   );
 

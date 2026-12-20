@@ -6,6 +6,13 @@ import { serveFrontend } from './handlers/frontend.js';
 import { handleUpdate, handleWebSocketUpgrade, handleUpdateWebSocketUpgrade } from './handlers/update.js';
 import { handleServerAPI, handleServersAPI } from './handlers/dashboard.js';
 import { handleSubscriptionsAPI } from './handlers/subscriptions.js';
+import {
+  handleNekoAgentReport,
+  handleNekoAgentHeartbeat,
+  handleNekoAgentNoop,
+  handleAiTrafficQuery,
+  cleanupOldAiTrafficHourly
+} from './handlers/aiTraffic.js';
 import { handleTheme } from './handlers/theme.js';
 import { isValidThemeOptions, loadSettings, loadSiteSettings, loadAppearanceOptions, normalizeFrontendWsTimeoutMinutes, normalizeLongHistoryPoints, saveThemeOptions, setDebug, debug } from './utils/settings.js';
 import { omitNullLossProbeFields } from './handlers/dashboard.js';
@@ -226,6 +233,10 @@ export default {
     const bypassTurnstilePaths = [
       '/admin/api',
       '/api/ws',
+      '/api/agent/report',
+      '/api/agent/heartbeat',
+      '/api/agent/config',
+      '/api/agent/policy-state',
     ];
 
     const isApiRequest = path.startsWith('/api/') || path.startsWith('/admin/api');
@@ -284,6 +295,10 @@ export default {
     const routes = [
       { method: 'POST', path: '/update', handler: () => handleUpdate(request, env, ctx) },
       { method: 'GET', path: '/update', handler: () => handleUpdateWebSocketUpgrade(request, env) },
+      { method: 'POST', path: '/api/agent/report', handler: () => handleNekoAgentReport(request, env) },
+      { method: 'POST', path: '/api/agent/heartbeat', handler: () => handleNekoAgentHeartbeat(request, env) },
+      { method: 'POST', path: '/api/agent/config', handler: () => handleNekoAgentNoop(request, env) },
+      { method: 'POST', path: '/api/agent/policy-state', handler: () => handleNekoAgentNoop(request, env) },
       { method: 'GET', path: '/__do/health', handler: async () => {
         if (!env.METRICS_BROADCASTER) {
           return createSuccessResponse({ ok: false, reason: 'DO not bound' });
@@ -406,6 +421,10 @@ export default {
         await ensureSiteSettings();
         return handleSubscriptionsAPI(request, env, sys);
       }},
+      { method: 'GET', path: '/api/ai-traffic', handler: async () => {
+        await ensureSiteSettings();
+        return handleAiTrafficQuery(request, env, sys);
+      }},
       { method: 'GET', path: '/api/ws', handler: async () => handleWebSocketUpgrade(request, env) },
 
       { method: 'GET', path: '/api/history/all', handler: async () => {
@@ -498,6 +517,10 @@ export default {
         debug('[Cron] 开始执行每周数据清理任务（表轮换）');
         await weeklyCleanup(env.DB);
         debug('[Cron] 每周数据清理任务完成');
+      }
+      if (hour === 0) {
+        debug('[Cron] 清理超过 35 天的 AI 流量小时表记录');
+        await cleanupOldAiTrafficHourly(env.DB, now.getTime());
       }
       debug('[Cron] 检查是否到达服务器到期检测时间');
       await checkExpiringServers(env.DB, { scheduled: true, now: now.getTime() });

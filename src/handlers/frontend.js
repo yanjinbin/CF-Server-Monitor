@@ -217,18 +217,13 @@ function parseThemeUrl(themeUrl) {
   const repo = parts[1];
   const ref = parts[3];
   const themePathParts = parts.slice(4);
-  const encodedThemePath = [owner, repo, ref, ...themePathParts]
-    .map(part => encodeURIComponent(part))
-    .join('/');
-
   return {
     themeUrl: normalized,
     owner,
     repo,
     ref,
     themePathParts,
-    rawBase: `https://raw.githubusercontent.com/${encodedThemePath}`,
-    cacheBase: `https://cfsm-theme-cache.local/${encodedThemePath}`
+    ...buildThemePaths(owner, repo, ref, themePathParts)
   };
 }
 
@@ -337,7 +332,23 @@ function stripBrowserCacheHeaders(response) {
   });
 }
 
-async function fetchWithCache(rawUrl, contentType, workerCacheUrl, workerCacheTtl = THEME_ASSET_CACHE_TTL_SECONDS) {
+async function fetchUpstream(url) {
+  try {
+    return await fetch(url, {
+      headers: { 'User-Agent': 'CFSM-Theme-Proxy' }
+    });
+  } catch (_) {
+    return null;
+  }
+}
+
+async function fetchWithCache(
+  rawUrl,
+  contentType,
+  workerCacheUrl,
+  workerCacheTtl = THEME_ASSET_CACHE_TTL_SECONDS,
+  fallbackUrl = ''
+) {
   const cacheKey = new Request(workerCacheUrl || rawUrl, { method: 'GET' });
   const cache = typeof caches !== 'undefined' ? caches.default : null;
 
@@ -348,13 +359,17 @@ async function fetchWithCache(rawUrl, contentType, workerCacheUrl, workerCacheTt
     }
   }
 
-  const originResponse = await fetch(rawUrl, {
-    headers: { 'User-Agent': 'CFSM-Theme-Proxy' }
-  });
+  let originResponse = await fetchUpstream(rawUrl);
+  if ((!originResponse || !originResponse.ok) && fallbackUrl) {
+    const fallbackResponse = await fetchUpstream(fallbackUrl);
+    if (fallbackResponse && (fallbackResponse.ok || !originResponse)) {
+      originResponse = fallbackResponse;
+    }
+  }
 
-  if (!originResponse.ok) {
+  if (!originResponse || !originResponse.ok) {
     return new Response('Theme file not found', {
-      status: originResponse.status,
+      status: originResponse ? originResponse.status : 502,
       headers: { 'Content-Type': 'text/plain;charset=UTF-8' }
     });
   }
@@ -401,14 +416,16 @@ async function serveThemeAsset(request, themeUrl) {
     `${resolvedTheme.rawBase}/assets/${assetPath}`,
     contentType,
     `${resolvedTheme.cacheBase}/assets/${assetPath}`,
-    getThemeWorkerCacheTtl(resolvedTheme)
+    getThemeWorkerCacheTtl(resolvedTheme),
+    `${resolvedTheme.cdnBase}/assets/${assetPath}`
   );
   if (response.status === 404 && resolvedTheme.rawBase !== parsedTheme.rawBase) {
     response = await fetchWithCache(
       `${parsedTheme.rawBase}/assets/${assetPath}`,
       contentType,
       `${parsedTheme.cacheBase}/assets/${assetPath}`,
-      getThemeWorkerCacheTtl(parsedTheme)
+      getThemeWorkerCacheTtl(parsedTheme),
+      `${parsedTheme.cdnBase}/assets/${assetPath}`
     );
   }
   const headers = new Headers(response.headers);
@@ -429,11 +446,17 @@ const THEME_BRANCH_INDEX_CACHE_TTL_SECONDS = 60;
 const branchRefCache = new Map();
 
 function buildThemePaths(owner, repo, ref, themePathParts) {
-  const encodedThemePath = [owner, repo, ref, ...themePathParts]
-    .map(part => encodeURIComponent(part))
-    .join('/');
+  const encodedOwner = encodeURIComponent(owner);
+  const encodedRepo = encodeURIComponent(repo);
+  const encodedRef = encodeURIComponent(ref);
+  const encodedSubPath = themePathParts.map(part => encodeURIComponent(part)).join('/');
+  const encodedThemePath = encodedSubPath
+    ? `${encodedOwner}/${encodedRepo}/${encodedRef}/${encodedSubPath}`
+    : `${encodedOwner}/${encodedRepo}/${encodedRef}`;
+  const cdnSuffix = encodedSubPath ? `/${encodedSubPath}` : '';
   return {
     rawBase: `https://raw.githubusercontent.com/${encodedThemePath}`,
+    cdnBase: `https://cdn.jsdelivr.net/gh/${encodedOwner}/${encodedRepo}@${encodedRef}${cdnSuffix}`,
     cacheBase: `https://cfsm-theme-cache.local/${encodedThemePath}`
   };
 }
@@ -509,7 +532,8 @@ async function loadThemeIndex(themeUrl) {
     `${resolvedTheme.rawBase}/index.html`,
     'text/html;charset=UTF-8',
     `${resolvedTheme.cacheBase}/index.html`,
-    indexCacheTtl
+    indexCacheTtl,
+    `${resolvedTheme.cdnBase}/index.html`
   );
 
   if (!response.ok) return null;

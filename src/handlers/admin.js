@@ -216,36 +216,42 @@ function normalizeThemeUrl(value) {
   }
 }
 
-function getThemeRawIndexUrl(themeUrl) {
+function getThemeIndexCandidateUrls(themeUrl) {
   const normalized = normalizeThemeUrl(themeUrl);
-  if (!normalized) return '';
+  if (!normalized) return [];
 
   const url = new URL(normalized);
   const parts = url.pathname.split('/').filter(Boolean);
-  const owner = parts[0];
-  const repo = parts[1];
-  const ref = parts[3];
-  const themePath = [owner, repo, ref, ...parts.slice(4)]
-    .map(part => encodeURIComponent(part))
-    .join('/');
-  return `https://raw.githubusercontent.com/${themePath}/index.html`;
+  const owner = encodeURIComponent(parts[0]);
+  const repo = encodeURIComponent(parts[1]);
+  const ref = encodeURIComponent(parts[3]);
+  const subPath = parts.slice(4).map(part => encodeURIComponent(part)).join('/');
+  const themePath = subPath ? `${owner}/${repo}/${ref}/${subPath}` : `${owner}/${repo}/${ref}`;
+  const cdnSuffix = subPath ? `/${subPath}` : '';
+  return [
+    `https://raw.githubusercontent.com/${themePath}/index.html`,
+    `https://cdn.jsdelivr.net/gh/${owner}/${repo}@${ref}${cdnSuffix}/index.html`
+  ];
 }
 
 async function validateThemeUrlAvailable(themeUrl) {
   if (!themeUrl) return true;
 
-  const rawIndexUrl = getThemeRawIndexUrl(themeUrl);
-  if (!rawIndexUrl) return false;
+  const candidateUrls = getThemeIndexCandidateUrls(themeUrl);
+  if (candidateUrls.length === 0) return false;
 
-  try {
-    const res = await fetch(rawIndexUrl, {
-      method: 'GET',
-      headers: { 'User-Agent': 'CFSM-Theme-Validate' }
-    });
-    return res.ok;
-  } catch (_) {
-    return false;
+  for (const candidateUrl of candidateUrls) {
+    try {
+      const res = await fetch(candidateUrl, {
+        method: 'GET',
+        headers: { 'User-Agent': 'CFSM-Theme-Validate' }
+      });
+      if (res.ok) return true;
+    } catch (_) {
+      // Try next upstream mirror.
+    }
   }
+  return false;
 }
 
 async function deleteServer(db, id) {

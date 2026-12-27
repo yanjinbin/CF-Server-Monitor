@@ -136,7 +136,7 @@ async function fetchHistoryData(env, request, id, hours, columns, sys = null) {
     return createUnauthorizedResponse();
   }
   
-  const server = await getServerDetail(env.DB, id, canViewPrivate);
+  const server = await getServerDetail(env.DB, id, false);
   if (!server) return createNotFoundResponse();
   
   // 最多查询7天数据

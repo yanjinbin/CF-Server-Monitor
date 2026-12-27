@@ -266,7 +266,7 @@ test('servers visibility gates /api/servers and /api/server while toggle_hidden 
   const row = await db.prepare('SELECT is_hidden FROM servers WHERE id = ?').bind(serverId).first();
   assert.equal(row.is_hidden, '1');
 
-  // public site hides that single hidden server from guests
+  // hidden server is filtered on dashboard APIs regardless of login state
   const publicGuestRes = await handleServersAPI(
     new Request('https://monitor.example/api/servers'),
     env,
@@ -274,4 +274,48 @@ test('servers visibility gates /api/servers and /api/server while toggle_hidden 
   );
   const publicGuest = await publicGuestRes.json();
   assert.deepEqual(publicGuest.servers, []);
+
+  const publicAdminRes = await handleServersAPI(
+    new Request('https://monitor.example/api/servers', {
+      headers: { Authorization: `Bearer ${token}` }
+    }),
+    env,
+    { ...BASE_SYS, servers_visibility: 'public' }
+  );
+  const publicAdmin = await publicAdminRes.json();
+  assert.deepEqual(publicAdmin.servers, []);
+
+  const hiddenDetailAdminRes = await handleServerAPI(
+    new Request(`https://monitor.example/api/server?id=${serverId}`, {
+      headers: { Authorization: `Bearer ${token}` }
+    }),
+    env,
+    { ...BASE_SYS, servers_visibility: 'public' }
+  );
+  assert.equal(hiddenDetailAdminRes.status, 404);
+
+  // toggling back to 0 makes it visible again immediately
+  const unhideRes = await handleAdminAPI(
+    new Request('https://monitor.example/admin/api', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`
+      },
+      body: JSON.stringify({ action: 'toggle_hidden', id: serverId, is_hidden: '0' })
+    }),
+    env,
+    BASE_SYS,
+    null,
+    { waitUntil() {} }
+  );
+  assert.equal(unhideRes.status, 200);
+  const restoredRes = await handleServersAPI(
+    new Request('https://monitor.example/api/servers', {
+      headers: { Authorization: `Bearer ${token}` }
+    }),
+    env,
+    { ...BASE_SYS, servers_visibility: 'public' }
+  );
+  assert.equal((await restoredRes.json()).servers.length, 1);
 });

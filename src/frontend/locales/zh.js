@@ -611,6 +611,6 @@ export default {
   visibilityAdminOnly: '仅管理员可见',
   visibilityHidden: '彻底隐藏',
   hiddenBadge: '已隐藏',
-  toggleHideServer: '对访客隐藏',
-  toggleShowServer: '取消隐藏（公开）',
+  toggleHideServer: '在前台隐藏（登录与否均隐藏）',
+  toggleShowServer: '取消隐藏（在前台显示）',
 }

@@ -161,32 +161,40 @@ test('hasAppPasswordAccess 按请求头精确匹配口令', () => {
   assert.equal(hasAppPasswordAccess(createRequest('/api/servers', { [APP_PASSWORD_HEADER]: 'short' }), sys), false);
 });
 
-test('私有站点：带 App 口令可查看隐藏服务器，无口令返回 401', async () => {
+test('私有站点：带 App 口令可查看正常服务器，隐藏服务器一律过滤，无口令返回 401', async () => {
   resetCaches();
+  const visible = createServer('visible-1', { isHidden: 0 });
   const hidden = createServer('hidden-1', { isHidden: 1 });
-  const env = { DB: createDashboardDb([hidden]) };
+  const env = { DB: createDashboardDb([visible, hidden]) };
   const sys = { is_public: 'false', app_password: APP_PASSWORD, show_three_net_details: 'false' };
 
-  const unauthorized = await handleServerAPI(createRequest('/api/server?id=hidden-1'), env, sys);
+  const unauthorized = await handleServerAPI(createRequest('/api/server?id=visible-1'), env, sys);
   assert.equal(unauthorized.status, 401);
 
   const wrongPassword = await handleServerAPI(
-    createRequest('/api/server?id=hidden-1', { [APP_PASSWORD_HEADER]: 'app-pass-0123456780' }),
+    createRequest('/api/server?id=visible-1', { [APP_PASSWORD_HEADER]: 'app-pass-0123456780' }),
     env,
     sys
   );
   assert.equal(wrongPassword.status, 401);
 
   const authorized = await handleServerAPI(
-    createRequest('/api/server?id=hidden-1', { [APP_PASSWORD_HEADER]: APP_PASSWORD }),
+    createRequest('/api/server?id=visible-1', { [APP_PASSWORD_HEADER]: APP_PASSWORD }),
     env,
     sys
   );
   assert.equal(authorized.status, 200);
-  assert.equal((await authorized.json()).id, 'hidden-1');
+  assert.equal((await authorized.json()).id, 'visible-1');
+
+  const hiddenRes = await handleServerAPI(
+    createRequest('/api/server?id=hidden-1', { [APP_PASSWORD_HEADER]: APP_PASSWORD }),
+    env,
+    sys
+  );
+  assert.equal(hiddenRes.status, 404);
 });
 
-test('公开站点：带 App 口令时列表包含隐藏服务器，无口令时过滤', async () => {
+test('公开站点：单机隐藏无论是否带 App 口令均在前台列表过滤', async () => {
   resetCaches();
   const visible = createServer('visible-1');
   const hidden = createServer('hidden-1', { isHidden: 1 });
@@ -203,7 +211,7 @@ test('公开站点：带 App 口令时列表包含隐藏服务器，无口令时
     sys
   );
   assert.equal(appList.status, 200);
-  assert.deepEqual((await appList.json()).servers.map(server => server.id).sort(), ['hidden-1', 'visible-1']);
+  assert.deepEqual((await appList.json()).servers.map(server => server.id), ['visible-1']);
 });
 
 test('save_settings 会校验并落库 app_password，非法长度直接拒绝', async () => {

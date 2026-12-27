@@ -611,6 +611,6 @@ export default {
   visibilityAdminOnly: 'Admin Only',
   visibilityHidden: 'Hidden',
   hiddenBadge: 'Hidden',
-  toggleHideServer: 'Hide from public',
-  toggleShowServer: 'Show to public',
+  toggleHideServer: 'Hide on dashboard (for everyone)',
+  toggleShowServer: 'Show on dashboard',
 }

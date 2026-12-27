@@ -121,6 +121,7 @@
           :copied-server-id="copiedServerId"
           :copied-note-server-id="copiedNoteServerId"
           :copied-spec-key="copiedSpecKey"
+          :toggling-hidden-server-id="togglingHiddenServerId"
           @add-server="addServer"
           @auto-discovery-cmd="openAutoDiscoveryModal"
           @batch-edit="openBatchEditModal"
@@ -134,6 +135,7 @@
           @copy-note="copyServerNote"
           @copy-spec="copyServerSpec"
           @copy-cmd="copyCmd"
+          @toggle-hidden="toggleServerHidden"
           @edit="openEditModal"
           @delete="openDeleteModal"
         />
@@ -978,6 +980,13 @@ const latestAgentVersion = ref('')
 const newServerName = ref('')
 const newServerGroup = ref('')
 
+const normalizeVisibilitySetting = (value) => {
+  const mode = String(value ?? '').trim().toLowerCase()
+  return ['public', 'admin_only', 'hidden'].includes(mode) ? mode : 'public'
+}
+
+const togglingHiddenServerId = ref(null)
+
 const settings = ref({
   site_title: '',
   custom_bg: '',
@@ -995,6 +1004,9 @@ const settings = ref({
   show_expire: true,
   show_tf: true,
   show_three_net_details: true,
+  servers_visibility: 'public',
+  subscriptions_visibility: 'public',
+  ai_traffic_visibility: 'public',
   wss_report_enabled: true,
   wss_report_hours: Array.from({ length: 24 }, (_, hour) => hour),
   frontend_ws_timeout_minutes: 0,
@@ -1544,6 +1556,9 @@ const loadSettings = async () => {
         show_expire: settingsData.show_expire === 'true',
         show_tf: settingsData.show_tf === 'true',
         show_three_net_details: settingsData.show_three_net_details === 'true' || settingsData.show_three_net_details === true,
+        servers_visibility: normalizeVisibilitySetting(settingsData.servers_visibility),
+        subscriptions_visibility: normalizeVisibilitySetting(settingsData.subscriptions_visibility),
+        ai_traffic_visibility: normalizeVisibilitySetting(settingsData.ai_traffic_visibility),
         wss_report_enabled: settingsData.wss_report_enabled === 'true' || settingsData.wss_report_enabled === true,
         wss_report_hours: normalizeWssReportHoursSetting(settingsData.wss_report_hours),
         frontend_ws_timeout_minutes: normalizeFrontendWsTimeoutMinutesSetting(settingsData.frontend_ws_timeout_minutes),
@@ -1747,6 +1762,9 @@ const saveSettings = async () => {
       show_expire: settings.value.show_expire ? 'true' : 'false',
       show_tf: settings.value.show_tf ? 'true' : 'false',
       show_three_net_details: settings.value.show_three_net_details ? 'true' : 'false',
+      servers_visibility: normalizeVisibilitySetting(settings.value.servers_visibility),
+      subscriptions_visibility: normalizeVisibilitySetting(settings.value.subscriptions_visibility),
+      ai_traffic_visibility: normalizeVisibilitySetting(settings.value.ai_traffic_visibility),
       wss_report_enabled: settings.value.wss_report_enabled ? 'true' : 'false',
       wss_report_hours: normalizeWssReportHoursSetting(settings.value.wss_report_hours),
       frontend_ws_timeout_minutes: String(frontendWsTimeoutMinutes),
@@ -2274,6 +2292,31 @@ const saveEdit = async () => {
     }
   } catch (e) {
     saveResult.value = { success: false, error: e.message }
+  }
+}
+
+const toggleServerHidden = async (server) => {
+  if (!server?.id || togglingHiddenServerId.value === server.id) return
+  const currentlyHidden = server.is_hidden === '1' || server.is_hidden === 1 || server.is_hidden === true
+  const nextHidden = currentlyHidden ? '0' : '1'
+  togglingHiddenServerId.value = server.id
+  try {
+    const result = await adminApiForSite({
+      action: 'toggle_hidden',
+      id: server.id,
+      is_hidden: nextHidden
+    })
+    if (!result.error) {
+      server.is_hidden = nextHidden
+    } else {
+      alertMessage.value = getMessage(result.error) || 'Fail'
+    }
+  } catch (e) {
+    alertMessage.value = e.message
+  } finally {
+    if (togglingHiddenServerId.value === server.id) {
+      togglingHiddenServerId.value = null
+    }
   }
 }
 

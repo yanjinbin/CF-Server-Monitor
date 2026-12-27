@@ -207,6 +207,44 @@
           </div>
         </div>
 
+        <div class="form-row">
+          <div class="form-group flex-1">
+            <label class="form-label">
+              {{ trans.serversVisibility }}
+              <HelpTooltip :text="trans.moduleVisibilityTip" />
+            </label>
+            <select id="cfg_servers_visibility" v-model="settings.servers_visibility" class="form-select">
+              <option value="public">{{ trans.visibilityPublic }}</option>
+              <option value="admin_only">{{ trans.visibilityAdminOnly }}</option>
+              <option value="hidden">{{ trans.visibilityHidden }}</option>
+            </select>
+          </div>
+
+          <div class="form-group flex-1">
+            <label class="form-label">
+              {{ trans.subscriptionsVisibility }}
+              <HelpTooltip :text="trans.moduleVisibilityTip" />
+            </label>
+            <select id="cfg_subscriptions_visibility" v-model="settings.subscriptions_visibility" class="form-select">
+              <option value="public">{{ trans.visibilityPublic }}</option>
+              <option value="admin_only">{{ trans.visibilityAdminOnly }}</option>
+              <option value="hidden">{{ trans.visibilityHidden }}</option>
+            </select>
+          </div>
+
+          <div class="form-group flex-1">
+            <label class="form-label">
+              {{ trans.aiTrafficVisibility }}
+              <HelpTooltip :text="trans.moduleVisibilityTip" />
+            </label>
+            <select id="cfg_ai_traffic_visibility" v-model="settings.ai_traffic_visibility" class="form-select">
+              <option value="public">{{ trans.visibilityPublic }}</option>
+              <option value="admin_only">{{ trans.visibilityAdminOnly }}</option>
+              <option value="hidden">{{ trans.visibilityHidden }}</option>
+            </select>
+          </div>
+        </div>
+
         <div v-if="settings.wss_report_enabled" class="wss-schedule">
           <div class="wss-schedule-header">
             <div>

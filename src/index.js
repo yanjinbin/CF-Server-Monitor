@@ -14,7 +14,7 @@ import {
   cleanupOldAiTrafficHourly
 } from './handlers/aiTraffic.js';
 import { handleTheme } from './handlers/theme.js';
-import { isValidThemeOptions, loadSettings, loadSiteSettings, loadAppearanceOptions, normalizeFrontendWsTimeoutMinutes, normalizeLongHistoryPoints, saveThemeOptions, setDebug, debug } from './utils/settings.js';
+import { isModuleVisible, isValidThemeOptions, loadSettings, loadSiteSettings, loadAppearanceOptions, normalizeFrontendWsTimeoutMinutes, normalizeLongHistoryPoints, saveThemeOptions, setDebug, debug } from './utils/settings.js';
 import { omitNullLossProbeFields } from './handlers/dashboard.js';
 import { checkAuth, hasAppPasswordAccess, simpleAuthResponse } from './middleware/auth.js';
 import { getServerDetail, getMetricsHistoryCache, setMetricsHistoryCache, getCacheDuration } from './utils/cache.js';
@@ -126,6 +126,10 @@ async function fetchHistoryData(env, request, id, hours, columns, sys = null) {
   
   if (sys.is_public !== 'true' && !canViewPrivate) {
     return simpleAuthResponse();
+  }
+
+  if (!isModuleVisible(sys.servers_visibility, canViewPrivate)) {
+    return createNotFoundResponse();
   }
   
   if (hours > 24 && !canViewPrivate) {
@@ -330,6 +334,8 @@ export default {
         }
 
         const isLoggedIn = await checkAuth(request, env, sys);
+        const canViewPrivate = isLoggedIn || hasAppPasswordAccess(request, sys);
+        const siteAccessible = sys.is_public === 'true' || canViewPrivate;
         const remoteVersion = isLoggedIn ? await getRemoteVersion() : null;
 
         return createSuccessResponse({
@@ -340,6 +346,9 @@ export default {
           } : {}),
           is_public: sys.is_public === 'true',
           authorization: isLoggedIn,
+          show_servers: siteAccessible && isModuleVisible(sys.servers_visibility, canViewPrivate),
+          show_subscriptions: siteAccessible && isModuleVisible(sys.subscriptions_visibility, canViewPrivate),
+          show_ai_traffic: siteAccessible && isModuleVisible(sys.ai_traffic_visibility, canViewPrivate),
           turnstile_enabled: turnstileEnabled,
           turnstile_login_enabled: turnstileEnabled || turnstileLoginEnabled,
           turnstile_site_key: sys.turnstile_site_key || '',

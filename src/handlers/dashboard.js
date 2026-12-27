@@ -2,7 +2,7 @@ import { checkAuth, hasAppPasswordAccess, simpleAuthResponse } from '../middlewa
 import { getDashboardLatencyHistory, getLatestMetrics, getLatestMetricsForAllServers } from '../database/schema.js';
 import { getAllServers, getServerDetail } from '../utils/cache.js';
 import { mergeMetricsIntoServer, coerceNumericMetricFields } from '../utils/metrics.js';
-import { normalizeLongHistoryPoints } from '../utils/settings.js';
+import { isModuleVisible, normalizeLongHistoryPoints } from '../utils/settings.js';
 import { createSuccessResponse, createBadRequestResponse, createNotFoundResponse } from '../utils/errors.js';
 import {
   cacheLatestReportUpdate,
@@ -186,6 +186,9 @@ export async function handleServerAPI(request, env, sys) {
   if (sys.is_public !== 'true' && !canViewPrivate) {
     return simpleAuthResponse();
   }
+  if (!isModuleVisible(sys.servers_visibility, canViewPrivate)) {
+    return createNotFoundResponse('Server not found');
+  }
   markFrontendRealtimeActive();
   
   const url = new URL(request.url);
@@ -216,6 +219,51 @@ export async function handleServersAPI(request, env, sys) {
   if (sys.is_public !== 'true' && !canViewPrivate) {
     return simpleAuthResponse();
   }
+
+  const showServers = isModuleVisible(sys.servers_visibility, canViewPrivate);
+  const showSubscriptions = isModuleVisible(sys.subscriptions_visibility, canViewPrivate);
+  const showAiTraffic = isModuleVisible(sys.ai_traffic_visibility, canViewPrivate);
+  const baseSysConfig = {
+    show_price: sys.show_price === 'true',
+    show_expire: sys.show_expire === 'true',
+    show_tf: sys.show_tf === 'true',
+    show_three_net_details: sys.show_three_net_details === 'true',
+    show_servers: showServers,
+    show_subscriptions: showSubscriptions,
+    show_ai_traffic: showAiTraffic,
+    custom_ct_name: sys.custom_ct_name || '电信',
+    custom_cu_name: sys.custom_cu_name || '联通',
+    custom_cm_name: sys.custom_cm_name || '移动',
+    custom_bd_name: sys.custom_bd_name || 'BGP',
+    node_1_name: sys.node_1_name || 'Node 1',
+    node_2_name: sys.node_2_name || 'Node 2',
+    node_3_name: sys.node_3_name || 'Node 3',
+    node_4_name: sys.node_4_name || 'Node 4',
+    display_mode: sys.display_mode || 'bar',
+    latency_window: {
+      points: DASHBOARD_LATENCY_WINDOW_POINTS,
+      hours: DASHBOARD_LATENCY_WINDOW_HOURS
+    }
+  };
+
+  if (!showServers) {
+    return createSuccessResponse({
+      servers: [],
+      latestReportUpdates: [],
+      stats: {
+        total: 0,
+        online: 0,
+        offline: 0,
+        globalSpeedIn: 0,
+        globalSpeedOut: 0,
+        globalNetTx: 0,
+        globalNetRx: 0
+      },
+      regionStats: {},
+      sysConfig: baseSysConfig
+    });
+  }
+
   markFrontendRealtimeActive();
   
   const results = (await getAllServers(env.DB, canViewPrivate)).map(withoutPrivateServerFields);
@@ -277,25 +325,7 @@ export async function handleServersAPI(request, env, sys) {
       globalNetRx
     },
     regionStats,
-    sysConfig: {
-      show_price: sys.show_price === 'true',
-      show_expire: sys.show_expire === 'true',
-      show_tf: sys.show_tf === 'true',
-      show_three_net_details: sys.show_three_net_details === 'true',
-      custom_ct_name: sys.custom_ct_name || '电信',
-      custom_cu_name: sys.custom_cu_name || '联通',
-      custom_cm_name: sys.custom_cm_name || '移动',
-      custom_bd_name: sys.custom_bd_name || 'BGP',
-      node_1_name: sys.node_1_name || 'Node 1',
-      node_2_name: sys.node_2_name || 'Node 2',
-      node_3_name: sys.node_3_name || 'Node 3',
-      node_4_name: sys.node_4_name || 'Node 4',
-      display_mode: sys.display_mode || 'bar',
-      latency_window: {
-        points: DASHBOARD_LATENCY_WINDOW_POINTS,
-        hours: DASHBOARD_LATENCY_WINDOW_HOURS
-      }
-    }
+    sysConfig: baseSysConfig
   };
 
   return createSuccessResponse(data);

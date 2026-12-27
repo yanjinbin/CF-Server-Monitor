@@ -13,7 +13,7 @@ import {
 
 export const APPEARANCE_FIELDS = ['site_title', 'custom_bg', 'custom_bg_mobile', 'favicon', 'custom_head', 'custom_script', 'csp_static', 'csp_api', 'display_mode', 'preferred_theme', 'default_language', 'theme_options'];
 
-export const SITE_FIELDS = ['auto_discovery', 'is_public', 'show_price', 'show_expire', 'show_tf', 'show_three_net_details', 'wss_report_enabled', 'wss_report_hours', 'frontend_ws_timeout_minutes', 'long_history_points', 'tg_notify', 'tg_bot_token', 'tg_chat_id', 'notification_timezone', 'notification_language', 'expire_notification_time', 'notification_webhook_enabled', 'notification_webhook_url', 'notification_webhook_method', 'notification_webhook_format', 'notification_webhook_headers', 'notification_webhook_body', 'notification_template', 'turnstile_enabled', 'turnstile_login_enabled', 'turnstile_site_key', 'turnstile_secret_key', 'jwt_secret', 'username', 'password', 'cloudflare_account_id', 'cloudflare_token', 'custom_ct', 'custom_cu', 'custom_cm', 'custom_bd', 'node_1', 'node_2', 'node_3', 'node_4', 'custom_ct_name', 'custom_cu_name', 'custom_cm_name', 'custom_bd_name', 'node_1_name', 'node_2_name', 'node_3_name', 'node_4_name', 'expire_reminder', 'resource_alert_rules', 'traffic_alert_threshold', 'theme_url', 'servers_optimized', 'ua', 'app_password'];
+export const SITE_FIELDS = ['auto_discovery', 'is_public', 'show_price', 'show_expire', 'show_tf', 'show_three_net_details', 'servers_visibility', 'subscriptions_visibility', 'ai_traffic_visibility', 'wss_report_enabled', 'wss_report_hours', 'frontend_ws_timeout_minutes', 'long_history_points', 'tg_notify', 'tg_bot_token', 'tg_chat_id', 'notification_timezone', 'notification_language', 'expire_notification_time', 'notification_webhook_enabled', 'notification_webhook_url', 'notification_webhook_method', 'notification_webhook_format', 'notification_webhook_headers', 'notification_webhook_body', 'notification_template', 'turnstile_enabled', 'turnstile_login_enabled', 'turnstile_site_key', 'turnstile_secret_key', 'jwt_secret', 'username', 'password', 'cloudflare_account_id', 'cloudflare_token', 'custom_ct', 'custom_cu', 'custom_cm', 'custom_bd', 'node_1', 'node_2', 'node_3', 'node_4', 'custom_ct_name', 'custom_cu_name', 'custom_cm_name', 'custom_bd_name', 'node_1_name', 'node_2_name', 'node_3_name', 'node_4_name', 'expire_reminder', 'resource_alert_rules', 'traffic_alert_threshold', 'theme_url', 'servers_optimized', 'ua', 'app_password'];
 
 // 导出/导入服务器时一并迁移站点与外观设置。以下字段与当前部署的环境强绑定，
 // 直接覆盖会让目标站点无法登录、探针失联或告警错位，因此既不导出也不导入：
@@ -45,6 +45,7 @@ export const IMPORTABLE_SITE_FIELDS = SITE_FIELDS.filter((field) => !SETTINGS_EX
 export const IMPORTABLE_APPEARANCE_FIELDS = APPEARANCE_FIELDS.filter((field) => !SETTINGS_EXCLUDED_FIELDS.includes(field));
 
 export const DEFAULT_USER_AGENT = 'cfsm';
+export const VISIBILITY_MODES = Object.freeze(['public', 'admin_only', 'hidden']);
 export const USER_AGENT_MAX_LENGTH = 100;
 export const APP_PASSWORD_MIN_LENGTH = 16;
 export const APP_PASSWORD_MAX_LENGTH = 32;
@@ -127,6 +128,9 @@ const defaults = {
   show_expire: 'true',
   show_tf: 'true',
   show_three_net_details: 'true',
+  servers_visibility: 'public',
+  subscriptions_visibility: 'public',
+  ai_traffic_visibility: 'public',
   wss_report_enabled: 'true',
   wss_report_hours: [...ALL_WSS_REPORT_HOURS],
   frontend_ws_timeout_minutes: '0',
@@ -609,6 +613,19 @@ export function normalizeBooleanSetting(value, fallback = 'false') {
   return fallback === 'true' ? 'true' : 'false';
 }
 
+export function normalizeVisibilityMode(value, fallback = 'public') {
+  const normalized = String(value ?? '').trim().toLowerCase();
+  if (VISIBILITY_MODES.includes(normalized)) return normalized;
+  return VISIBILITY_MODES.includes(fallback) ? fallback : 'public';
+}
+
+export function isModuleVisible(visibilityMode, canViewPrivate = false) {
+  const mode = normalizeVisibilityMode(visibilityMode);
+  if (mode === 'hidden') return false;
+  if (mode === 'admin_only') return Boolean(canViewPrivate);
+  return true;
+}
+
 export function normalizeWssReportHours(value) {
   if (value === undefined || value === null || value === '') {
     return [...ALL_WSS_REPORT_HOURS];
@@ -686,7 +703,13 @@ export function isWssReportEnabled(settings = {}, now = Date.now()) {
 // 这些字段是在旧版「逐 key 存 settings」方案废弃之后才加入的，库里不可能存在对应的旧行，
 // 因此缺失时直接回退默认值即可。把它们排除在 hasMissingFields 之外，避免老部署每次
 // 刷新设置缓存都多做一次 SELECT * FROM settings 的兼容查询。
-const LEGACY_FALLBACK_EXEMPT_FIELDS = new Set(['ua', 'app_password']);
+const LEGACY_FALLBACK_EXEMPT_FIELDS = new Set([
+  'ua',
+  'app_password',
+  'servers_visibility',
+  'subscriptions_visibility',
+  'ai_traffic_visibility'
+]);
 
 function hasMissingFields(source, fields) {
   if (!source || typeof source !== 'object') return true;
@@ -781,6 +804,9 @@ export async function loadSiteSettings(db, options = {}) {
     result.resource_alert_rules = normalizeResourceAlertRules(result.resource_alert_rules);
     result.auto_discovery = normalizeBooleanSetting(result.auto_discovery);
     result.show_three_net_details = normalizeBooleanSetting(result.show_three_net_details, defaults.show_three_net_details);
+    result.servers_visibility = normalizeVisibilityMode(result.servers_visibility, defaults.servers_visibility);
+    result.subscriptions_visibility = normalizeVisibilityMode(result.subscriptions_visibility, defaults.subscriptions_visibility);
+    result.ai_traffic_visibility = normalizeVisibilityMode(result.ai_traffic_visibility, defaults.ai_traffic_visibility);
     result.wss_report_enabled = normalizeBooleanSetting(result.wss_report_enabled, defaults.wss_report_enabled);
     result.wss_report_hours = normalizeWssReportHours(result.wss_report_hours);
     result.frontend_ws_timeout_minutes = normalizeFrontendWsTimeoutMinutes(result.frontend_ws_timeout_minutes);
@@ -957,6 +983,9 @@ export async function saveSiteOptions(db, updates) {
   siteOptions.resource_alert_rules = normalizeResourceAlertRules(siteOptions.resource_alert_rules);
   siteOptions.auto_discovery = normalizeBooleanSetting(siteOptions.auto_discovery);
   siteOptions.show_three_net_details = normalizeBooleanSetting(siteOptions.show_three_net_details, defaults.show_three_net_details);
+  siteOptions.servers_visibility = normalizeVisibilityMode(siteOptions.servers_visibility, defaults.servers_visibility);
+  siteOptions.subscriptions_visibility = normalizeVisibilityMode(siteOptions.subscriptions_visibility, defaults.subscriptions_visibility);
+  siteOptions.ai_traffic_visibility = normalizeVisibilityMode(siteOptions.ai_traffic_visibility, defaults.ai_traffic_visibility);
   siteOptions.wss_report_enabled = normalizeBooleanSetting(siteOptions.wss_report_enabled, defaults.wss_report_enabled);
   siteOptions.wss_report_hours = normalizeWssReportHours(siteOptions.wss_report_hours);
   siteOptions.frontend_ws_timeout_minutes = normalizeFrontendWsTimeoutMinutes(siteOptions.frontend_ws_timeout_minutes);

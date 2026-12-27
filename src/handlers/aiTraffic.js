@@ -4,6 +4,7 @@ import {
   createSuccessResponse,
   createUnauthorizedResponse
 } from '../utils/errors.js';
+import { normalizeVisibilityMode } from '../utils/settings.js';
 
 export const ALLOWED_AI_GROUPS = Object.freeze([
   'Antigravity专用',
@@ -414,12 +415,19 @@ export async function handleNekoAgentNoop(request, env) {
 // GET /api/ai-traffic?range=day|week|month|all
 export async function handleAiTrafficQuery(request, env, sys, options = {}) {
   const isPublic = sys?.is_public === 'true';
-  if (!isPublic) {
+  const visibility = normalizeVisibilityMode(sys?.ai_traffic_visibility);
+  let canViewPrivate = false;
+  if (!isPublic || visibility === 'admin_only') {
     const isLoggedIn = await checkAuth(request, env, sys);
     const hasAppAccess = hasAppPasswordAccess(request, sys);
-    if (!isLoggedIn && !hasAppAccess) {
-      return simpleAuthResponse();
-    }
+    canViewPrivate = isLoggedIn || hasAppAccess;
+  }
+
+  if (!isPublic && !canViewPrivate) {
+    return simpleAuthResponse();
+  }
+  if (visibility === 'admin_only' && !canViewPrivate) {
+    return simpleAuthResponse();
   }
 
   const url = new URL(request.url);
@@ -429,6 +437,27 @@ export async function handleAiTrafficQuery(request, env, sys, options = {}) {
   }
 
   const nowMs = typeof options.nowMs === 'number' ? options.nowMs : Date.now();
+  if (visibility === 'hidden') {
+    return createSuccessResponse(
+      {
+        range,
+        hidden: true,
+        groups: [],
+        total: {
+          upload: 0,
+          download: 0,
+          total: 0,
+          uploadRatio: 0
+        },
+        source: null,
+        agentVersion: '',
+        lastReportedAt: null,
+        online: false,
+        updatedAt: new Date(nowMs).toISOString()
+      },
+      { 'Cache-Control': 'no-store' }
+    );
+  }
   const bypassCache = url.searchParams.get('refresh') === '1';
   if (!bypassCache) {
     const cached = queryCache.get(range);

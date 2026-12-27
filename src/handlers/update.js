@@ -10,7 +10,7 @@ import {
 } from '../utils/metrics.js';
 import { createErrorResponse, createUnauthorizedResponse, createBadRequestResponse } from '../utils/errors.js';
 import { ensureServerOptimization } from '../database/indexOptimization.js';
-import { getResourceAlertConfig, getWssReportScheduleState, isWssReportConfigured, loadSiteSettings, normalizeBooleanSetting } from '../utils/settings.js';
+import { getResourceAlertConfig, getWssReportScheduleState, isModuleVisible, isWssReportConfigured, loadSiteSettings, normalizeBooleanSetting } from '../utils/settings.js';
 import { cacheLatestReportUpdate } from '../utils/latestReportCache.js';
 import {
   hasRecentFrontendRealtimeActivity,
@@ -866,10 +866,10 @@ async function forwardWebSocketUpgrade(request, env, internalPath, logPrefix) {
 export async function handleWebSocketUpgrade(request, env) {
   const settings = await loadSiteSettings(env.DB, { forceRefresh: true });
   // 私有站点的实时订阅：登录态或第三方 App 口令任一通过即可。
-  const authorized = settings?.is_public === 'true'
-    || await checkWebSocketAuth(request, env, settings)
+  const canViewPrivate = await checkWebSocketAuth(request, env, settings)
     || hasAppPasswordAccess(request, settings);
-  if (!authorized) {
+  const authorized = settings?.is_public === 'true' || canViewPrivate;
+  if (!authorized || !isModuleVisible(settings?.servers_visibility, canViewPrivate)) {
     return new Response(JSON.stringify({ error: 'Unauthorized', code: 401 }), {
       status: 401,
       headers: { 'Content-Type': 'application/json' }

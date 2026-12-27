@@ -1,5 +1,6 @@
 import { checkAuth, hasAppPasswordAccess, simpleAuthResponse } from '../middleware/auth.js';
 import { createSuccessResponse } from '../utils/errors.js';
+import { normalizeVisibilityMode } from '../utils/settings.js';
 
 const SUBSCRIPTION_CACHE_TTL_MS = 15 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 8000;
@@ -189,17 +190,32 @@ export async function handleSubscriptionsAPI(request, env, sys, options = {}) {
     return simpleAuthResponse();
   }
 
-  const fetchImpl = options.fetchImpl || fetch;
   const nowMs = typeof options.nowMs === 'number' ? options.nowMs : Date.now();
+  const visibility = normalizeVisibilityMode(sys?.subscriptions_visibility);
+  if (visibility === 'hidden') {
+    return createSuccessResponse(
+      {
+        items: [],
+        hidden: true,
+        updatedAt: new Date(nowMs).toISOString()
+      },
+      { 'Cache-Control': 'no-store' }
+    );
+  }
+  if (visibility === 'admin_only' && !canViewPrivate) {
+    return simpleAuthResponse();
+  }
+
+  const fetchImpl = options.fetchImpl || fetch;
   const configured = normalizeConfiguredSubscriptions(env);
 
   const items = await Promise.all(
     configured.map((entry) => resolveSubscriptionEntry(entry, fetchImpl, nowMs))
   );
 
-  const cacheControl = sys.is_public === 'true'
+  const cacheControl = sys.is_public === 'true' && visibility === 'public'
     ? 'public, max-age=300'
-    : 'private, max-age=300';
+    : 'private, no-store';
 
   return createSuccessResponse(
     {
